@@ -47,6 +47,15 @@ fork keeps all of that and layers more motion and colour on top.
   Lyrics. The choice covers the lyrics panel, full screen and the Now
   playing card, for word-timed and line-timed lyrics alike.
 
+### Line by line or word by word
+
+- When a song has both timings, the same gear lets you choose: **Automatic**,
+  **Line by line** or **Word by word**. The choice applies to every song and
+  is in Settings → Lyrics too.
+- Automatic keeps to your own file if you've added one, and otherwise prefers
+  word by word. If your file only times the lines, Word by word shows another
+  source's word-timed lyrics when there are any.
+
 ### Your own TTML lyrics
 
 - Missing or wrong lyrics? Play the song, click the gear in the lyrics view
