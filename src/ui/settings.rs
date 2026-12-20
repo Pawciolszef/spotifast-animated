@@ -6,7 +6,7 @@ use crate::api::models::pick_image;
 use crate::app::App;
 use crate::i18n::{gettext, ngettext, pgettext};
 use crate::model::{Action, Dialog};
-use crate::settings::{LanguageChoice, LyricsStyle, ProxyMode, ThemeChoice};
+use crate::settings::{LanguageChoice, ProxyMode, ThemeChoice};
 use crate::theme::{self, Icon, Palette};
 use crate::winamp::SkinKind;
 
@@ -352,6 +352,50 @@ fn skin_part(
     ui.add_space(6.0);
     add_contents(ui);
     ui.add_space(14.0);
+}
+
+/// A row with a button for each of `choices`, side by side where they fit
+/// and one under another where they do not. Returns the one clicked.
+fn choice_row<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    needle: &str,
+    section: &str,
+    row: &RowText<'_>,
+    choices: &[(T, std::borrow::Cow<'static, str>)],
+    chosen: T,
+) -> Option<T> {
+    let gap = 6.0;
+    let width = choices
+        .iter()
+        .map(|(_, label)| theme::soft_button_width(ui, label))
+        .sum::<f32>()
+        + gap * choices.len().saturating_sub(1) as f32;
+    let mut clicked = None;
+    filtered_row_sized(ui, palette, needle, section, row, width, |ui| {
+        let mut choose = |ui: &mut egui::Ui, choice: T, label: &str| {
+            if theme::soft_button(ui, palette, None, label, chosen == choice).clicked() {
+                clicked = Some(choice);
+            }
+        };
+        if ui.available_width() >= width {
+            // Laid right to left, so the last choice goes first.
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for (choice, label) in choices.iter().rev() {
+                    choose(ui, *choice, label);
+                }
+            });
+        } else {
+            ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                ui.spacing_mut().item_spacing.y = gap;
+                for (choice, label) in choices {
+                    choose(ui, *choice, label);
+                }
+            });
+        }
+    });
+    clicked
 }
 
 fn section(
@@ -1671,6 +1715,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ),
         ),
         RowText::new(
+            gettext(locale, "Lyrics timing"),
+            gettext(
+                locale,
+                "For songs that have both. Automatic keeps to your own TTML file if there is one, and otherwise prefers word by word.",
+            ),
+        ),
+        RowText::new(
             gettext(locale, "Your TTML lyrics"),
             super::own_lyrics::about(locale),
         ),
@@ -1678,47 +1729,29 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     if section_matches(&needle, &lyrics, &lyrics_rows) {
         any_visible = true;
         section(ui, &palette, &lyrics, |ui| {
-            let choices = super::own_lyrics::styles(locale);
-            let choice_gap = 6.0;
-            let choices_width = choices
-                .iter()
-                .map(|(_, label)| theme::soft_button_width(ui, label))
-                .sum::<f32>()
-                + choice_gap * (choices.len() - 1) as f32;
-            filtered_row_sized(
+            if let Some(style) = choice_row(
                 ui,
                 &palette,
                 &needle,
                 &lyrics,
                 &lyrics_rows[0],
-                choices_width,
-                |ui| {
-                    let chosen = app.settings.lyrics_style;
-                    let mut choose = |ui: &mut egui::Ui, style: LyricsStyle, label: &str| {
-                        if theme::soft_button(ui, &palette, None, label, chosen == style).clicked()
-                        {
-                            app.actions.push(Action::SetLyricsStyle(style));
-                        }
-                    };
-                    if ui.available_width() >= choices_width {
-                        // Laid right to left, so the last choice goes first.
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = choice_gap;
-                            for (style, label) in choices.iter().rev() {
-                                choose(ui, *style, label);
-                            }
-                        });
-                    } else {
-                        ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                            ui.spacing_mut().item_spacing.y = choice_gap;
-                            for (style, label) in &choices {
-                                choose(ui, *style, label);
-                            }
-                        });
-                    }
-                },
-            );
-            filtered_row(ui, &palette, &needle, &lyrics, &lyrics_rows[1], |ui| {
+                &super::own_lyrics::styles(locale),
+                app.settings.lyrics_style,
+            ) {
+                app.actions.push(Action::SetLyricsStyle(style));
+            }
+            if let Some(timing) = choice_row(
+                ui,
+                &palette,
+                &needle,
+                &lyrics,
+                &lyrics_rows[1],
+                &super::own_lyrics::timings(locale),
+                app.settings.lyrics_timing,
+            ) {
+                app.actions.push(Action::SetLyricsTiming(timing));
+            }
+            filtered_row(ui, &palette, &needle, &lyrics, &lyrics_rows[2], |ui| {
                 let label = gettext(locale, "Manage…");
                 if theme::soft_button(ui, &palette, Some(Icon::ListMusic), &label, false).clicked()
                 {

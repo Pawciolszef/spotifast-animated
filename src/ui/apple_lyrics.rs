@@ -300,9 +300,12 @@ struct Piece {
 #[derive(Clone, Debug)]
 enum Body {
     Pieces(Vec<Piece>),
-    /// A line drawn whole: right-to-left text, or lyrics without timing.
+    /// A line drawn whole: right-to-left text, or a line whose words have
+    /// no timing.
     Whole {
         text: String,
+        /// The vocals behind it, set small under it, and how far down.
+        backing: Option<(String, f32)>,
         right: bool,
     },
     Dots {
@@ -552,13 +555,11 @@ fn lay_out(painter: &egui::Painter, lyrics: &Lyrics, width: f32, fonts: Fonts) -
                     .any(|word| fastframe_ui::bidi::has_rtl(&word.text));
             if !lyrics.synced || line.words.is_empty() || rtl {
                 let text = line.text.clone();
-                let height = if text.trim().is_empty() {
-                    row * 0.5
-                } else {
+                let tall = |text: &str, font: &egui::FontId| {
                     crate::bidi::layout(
                         painter,
-                        &text,
-                        lead.clone(),
+                        text,
+                        font.clone(),
                         Color32::WHITE,
                         wrap,
                         usize::MAX,
@@ -567,10 +568,28 @@ fn lay_out(painter: &egui::Painter, lyrics: &Lyrics, width: f32, fonts: Fonts) -
                     .size()
                     .y
                 };
+                let mut height = if text.trim().is_empty() {
+                    row * 0.5
+                } else {
+                    tall(&text, &lead)
+                };
+                let behind: String = line
+                    .background
+                    .iter()
+                    .map(|word| word.text.as_str())
+                    .collect();
+                let behind = behind.trim();
+                let mut backing = None;
+                if !behind.is_empty() {
+                    let down = height + row * 0.08;
+                    height = down + tall(behind, &small);
+                    backing = Some((behind.to_owned(), down));
+                }
                 return Laid {
                     timed,
                     body: Body::Whole {
                         text,
+                        backing,
                         right: line.opposite,
                     },
                     height,
@@ -1114,19 +1133,11 @@ pub(super) fn show(
         }
         let copies = blur_copies(blur);
         match &entry.body {
-            Body::Whole { text, right } => {
-                if text.trim().is_empty() {
-                    continue;
-                }
-                let galley = crate::bidi::layout(
-                    ui.painter(),
-                    text,
-                    lead.clone(),
-                    Color32::WHITE,
-                    column.width() * 0.96,
-                    usize::MAX,
-                    None,
-                );
+            Body::Whole {
+                text,
+                backing,
+                right,
+            } => {
                 // It lights up once its time comes, and is at its full size
                 // while it is the sung one.
                 let animate = |part: &str, on: bool| {
@@ -1141,24 +1152,42 @@ pub(super) fn show(
                 let color = super::lyrics::blend(dim, lit, animate("whole-lit", sung));
                 let large = !lyrics.synced || active == Some(index);
                 let scale = WHOLE_REST + (1.0 - WHOLE_REST) * animate("whole-large", large);
-                let size = galley.size() * scale;
-                let sized = shaped(&galley, scale, None);
-                // Text that reads right to left hangs from its right edge.
-                let anchor = crate::bidi::galley_pos(rect, &galley);
-                let x = if *right && !crate::bidi::is_rtl(text) {
-                    rect.right() - size.x
-                } else {
-                    anchor.x
-                };
-                let y = rect.top() + (galley.size().y - size.y) / 2.0;
-                for (shift, share) in &copies {
-                    add_text(
-                        &mut shapes,
-                        &sized,
-                        pos2(x, y) + *shift,
-                        Some(color),
-                        share * alpha,
+                let behind = backing
+                    .as_ref()
+                    .map(|(text, down)| (text.as_str(), &small, *down));
+                for (text, font, down) in std::iter::once((text.as_str(), &lead, 0.0)).chain(behind)
+                {
+                    if text.trim().is_empty() {
+                        continue;
+                    }
+                    let galley = crate::bidi::layout(
+                        ui.painter(),
+                        text,
+                        font.clone(),
+                        Color32::WHITE,
+                        column.width() * 0.96,
+                        usize::MAX,
+                        None,
                     );
+                    let size = galley.size() * scale;
+                    let sized = shaped(&galley, scale, None);
+                    // Text that reads right to left hangs from its right edge.
+                    let anchor = crate::bidi::galley_pos(rect, &galley);
+                    let x = if *right && !crate::bidi::is_rtl(text) {
+                        rect.right() - size.x
+                    } else {
+                        anchor.x
+                    };
+                    let y = rect.top() + down + (galley.size().y - size.y) / 2.0;
+                    for (shift, share) in &copies {
+                        add_text(
+                            &mut shapes,
+                            &sized,
+                            pos2(x, y) + *shift,
+                            Some(color),
+                            share * alpha,
+                        );
+                    }
                 }
             }
             Body::Pieces(pieces) => {

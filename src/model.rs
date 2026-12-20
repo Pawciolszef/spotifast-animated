@@ -1418,6 +1418,7 @@ pub enum Action {
     PauseLyricsFollow,
     RetryLyrics,
     SetLyricsStyle(crate::settings::LyricsStyle),
+    SetLyricsTiming(crate::settings::LyricsTiming),
     /// Pick a TTML file for the playing song's lyrics.
     UploadOwnLyrics,
     /// Pick where to save a copy of the TTML file of the song at this URI.

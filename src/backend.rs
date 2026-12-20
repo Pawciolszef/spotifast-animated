@@ -793,6 +793,9 @@ pub enum Command {
         selected:
             std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>>,
     },
+    /// Look for word-timed lyrics of a song whose own file times the lines
+    /// only.
+    LyricsWords(Box<LyricsRequest>),
     /// Keep the TTML file being picked as `song`'s lyrics.
     AddOwnLyrics {
         song: Box<crate::lyrics::own::Entry>,
@@ -1167,6 +1170,11 @@ pub enum Event {
     Lyrics {
         uri: String,
         result: Result<Option<crate::lyrics::Lyrics>, String>,
+    },
+    /// Word-timed lyrics for a song whose own file times the lines only.
+    LyricsWords {
+        uri: String,
+        lyrics: crate::lyrics::Lyrics,
     },
     /// A TTML file was picked and kept for a song, or why it was not;
     /// `None` when the dialog was cancelled.
@@ -3004,6 +3012,7 @@ impl Worker {
                     });
                 }
                 Command::Lyrics(request) => self.fetch_lyrics(*request),
+                Command::LyricsWords(request) => self.fetch_lyrics_words(*request),
                 Command::StatsFm(request) => self.fetch_statsfm(request),
                 Command::Rootlist => self.fetch_rootlist(),
                 Command::RootlistFinished { generation, result } => {
@@ -5164,11 +5173,24 @@ impl Worker {
                 None => None,
             };
             if let Some(found) = own {
+                let by_word = found.timed_by_word();
                 let _ = events.send(Event::Lyrics {
-                    uri: request.uri,
+                    uri: request.uri.clone(),
                     result: Ok(Some(found)),
                 });
                 waker.wake();
+                // The listener may still want this song word by word.
+                if !by_word
+                    && let Ok(http) = &http
+                    && let Some(lyrics) =
+                        word_timed_lyrics(http, &cache_dir, &request.uri, &request.query).await
+                {
+                    let _ = events.send(Event::LyricsWords {
+                        uri: request.uri,
+                        lyrics,
+                    });
+                    waker.wake();
+                }
                 return;
             }
             // Every source is asked at once, and the panel gets the first
@@ -5184,31 +5206,13 @@ impl Worker {
                 });
                 waker.wake();
             };
-            let database = async {
-                let Ok(http) = &http else {
-                    return None;
-                };
-                let by_id = match crate::lyrics::spotify_track_id(&uri) {
-                    Some(id) => crate::lyrics::fetch_ttml_db(http, &cache_dir, id)
-                        .await
-                        .inspect_err(|error| log::debug!("TTML lyrics unavailable: {error:#}"))
-                        .ok()
-                        .flatten(),
-                    None => None,
-                };
-                if by_id.is_some() {
-                    return by_id;
-                }
-                // Songs the database files under Apple Music, NetEase or QQ
-                // IDs only are found by their title and artist.
-                crate::lyrics::fetch_ttml_db_by_name(http, &cache_dir, &request.query)
-                    .await
-                    .inspect_err(|error| log::debug!("TTML lyrics by name: {error:#}"))
-                    .ok()
-                    .flatten()
-            };
             // Words timed one by one, from the AMLL TTML database.
-            let ttml = database;
+            let ttml = async {
+                match &http {
+                    Ok(http) => ttml_db_lyrics(http, &cache_dir, &uri, &request.query).await,
+                    Err(_) => None,
+                }
+            };
             let spotify = spotify_lyrics(engine, &uri, &cache_dir);
             tokio::pin!(ttml, spotify);
             let mut ttml_answer = None;
@@ -5218,12 +5222,10 @@ impl Worker {
                 found = &mut ttml => ttml_answer = Some(found),
                 found = &mut spotify => spotify_answer = Some(found),
             }
-            if let Some(Some(found)) = ttml_answer {
-                send(Ok(Some(found)));
-                return;
-            }
             let spotify_found = match spotify_answer {
                 Some(found) => found,
+                // The database has the song, so Spotify's is not needed.
+                None if matches!(ttml_answer, Some(Some(_))) => None,
                 None => spotify.await,
             };
             // Shown while the database is still looking.
@@ -5239,7 +5241,15 @@ impl Worker {
                 None => ttml.await,
             };
             if let Some(found) = ttml_found {
+                let by_word = found.timed_by_word();
                 send(Ok(Some(found)));
+                // Some of the database's files time whole lines only.
+                if !by_word
+                    && let Ok(http) = &http
+                    && let Some(words) = lrclib_words(http, &cache_dir, &request.query).await
+                {
+                    send(Ok(Some(words)));
+                }
                 return;
             }
             match (spotify_found, &http) {
@@ -5253,13 +5263,7 @@ impl Worker {
                         send(Ok(Some(found)));
                     }
                     // LRCLIB times some recordings word by word.
-                    if let Some(words) =
-                        crate::lyrics::fetch_words(http, &cache_dir, &request.query)
-                            .await
-                            .inspect_err(|error| log::debug!("word timings unavailable: {error:#}"))
-                            .ok()
-                            .flatten()
-                    {
+                    if let Some(words) = lrclib_words(http, &cache_dir, &request.query).await {
                         send(Ok(Some(words)));
                     }
                 }
@@ -5274,6 +5278,28 @@ impl Worker {
                         .map_err(|error| format!("{error:#}")),
                 ),
                 (None, Err(error)) => send(Err(error.clone())),
+            }
+        });
+    }
+
+    /// Looks for word-timed lyrics of a song that shows the listener's own,
+    /// timed by the line. Finding none is no news.
+    fn fetch_lyrics_words(&self, request: LyricsRequest) {
+        let Ok(http) = self.http.client() else {
+            return;
+        };
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        let cache_dir = self.dirs.lyrics_cache_dir();
+        tokio::spawn(async move {
+            if let Some(lyrics) =
+                word_timed_lyrics(&http, &cache_dir, &request.uri, &request.query).await
+            {
+                let _ = events.send(Event::LyricsWords {
+                    uri: request.uri,
+                    lyrics,
+                });
+                waker.wake();
             }
         });
     }
@@ -6918,6 +6944,59 @@ fn settle<T>(result: Result<T, session_reads::Failure>) -> Option<ApiResult<T>> 
             log::debug!("session read failed: {error}; asking the Web API");
             None
         }
+    }
+}
+
+/// The AMLL TTML database's lyrics for a song. Nearly all are timed word by
+/// word.
+async fn ttml_db_lyrics(
+    http: &reqwest::Client,
+    cache_dir: &std::path::Path,
+    uri: &str,
+    query: &crate::lyrics::Query,
+) -> Option<crate::lyrics::Lyrics> {
+    if let Some(id) = crate::lyrics::spotify_track_id(uri)
+        && let Some(found) = crate::lyrics::fetch_ttml_db(http, cache_dir, id)
+            .await
+            .inspect_err(|error| log::debug!("TTML lyrics unavailable: {error:#}"))
+            .ok()
+            .flatten()
+    {
+        return Some(found);
+    }
+    // Songs the database files under Apple Music, NetEase or QQ IDs only
+    // are found by their title and artist.
+    crate::lyrics::fetch_ttml_db_by_name(http, cache_dir, query)
+        .await
+        .inspect_err(|error| log::debug!("TTML lyrics by name: {error:#}"))
+        .ok()
+        .flatten()
+}
+
+/// LRCLIB's lyrics for a song, only when it times them word by word.
+async fn lrclib_words(
+    http: &reqwest::Client,
+    cache_dir: &std::path::Path,
+    query: &crate::lyrics::Query,
+) -> Option<crate::lyrics::Lyrics> {
+    crate::lyrics::fetch_words(http, cache_dir, query)
+        .await
+        .inspect_err(|error| log::debug!("word timings unavailable: {error:#}"))
+        .ok()
+        .flatten()
+        .filter(crate::lyrics::Lyrics::timed_by_word)
+}
+
+/// Lyrics timed word by word for a song, from whichever service has them.
+async fn word_timed_lyrics(
+    http: &reqwest::Client,
+    cache_dir: &std::path::Path,
+    uri: &str,
+    query: &crate::lyrics::Query,
+) -> Option<crate::lyrics::Lyrics> {
+    match ttml_db_lyrics(http, cache_dir, uri, query).await {
+        Some(found) if found.timed_by_word() => Some(found),
+        _ => lrclib_words(http, cache_dir, query).await,
     }
 }
 

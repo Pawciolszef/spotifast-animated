@@ -4310,6 +4310,29 @@ msgstr "无法加载歌词"
 msgid "Full screen"
 msgstr "全屏"
 
+#. Translators: A choice of lyrics timing: the app picks between line by line and word by word.
+#: src/ui/own_lyrics.rs:48
+msgid "Automatic"
+msgstr "自动"
+
+#. Translators: A choice of lyrics timing: a whole line lights up at a time.
+#: src/ui/own_lyrics.rs:53
+msgid "Line by line"
+msgstr "逐行"
+
+#. Translators: A choice of lyrics timing: each word lights up as it is sung.
+#: src/ui/own_lyrics.rs:58
+msgid "Word by word"
+msgstr "逐字"
+
+#: src/ui/own_lyrics.rs:115 src/ui/settings.rs:1718
+msgid "Lyrics timing"
+msgstr "歌词时间轴"
+
+#: src/ui/settings.rs:1721
+msgid "For songs that have both. Automatic keeps to your own TTML file if there is one, and otherwise prefers word by word."
+msgstr "适用于两种都有的歌曲。自动模式会优先使用你自己的 TTML 文件；如果没有，则优先逐字显示。"
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "否则会在下次启动 Spotifast 时安装。"
 

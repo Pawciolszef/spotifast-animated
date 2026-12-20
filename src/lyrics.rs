@@ -179,23 +179,58 @@ impl Lyrics {
         started.checked_sub(1)
     }
 
-    /// Whether any line is timed word by word.
     /// These lyrics with word timing kept only when it is real. A source
     /// that times each line as one span is timed by the line, whatever its
     /// format says: shown word by word, each line would sweep across as if
     /// sung that way. Such lyrics light up a line at a time instead. Real
     /// word timing has lines of more than one timed word.
     pub fn without_fake_words(mut self) -> Self {
-        let by_word = self.lines.iter().any(|line| {
-            line.words
-                .iter()
-                .filter(|word| !word.text.trim().is_empty())
-                .count()
-                > 1
-        });
-        if !by_word {
+        if !self.timed_by_word() {
             for line in &mut self.lines {
                 line.words.clear();
+            }
+        }
+        self
+    }
+
+    /// Whether the words are really timed one by one: some line has more
+    /// than one timed word.
+    pub fn timed_by_word(&self) -> bool {
+        self.synced
+            && self.lines.iter().any(|line| {
+                line.words
+                    .iter()
+                    .filter(|word| !word.text.trim().is_empty())
+                    .count()
+                    > 1
+            })
+    }
+
+    /// These lyrics timed by the line only, so each line lights up as a
+    /// whole. A line still ends with its last word, and keeps its backing
+    /// vocals, as one piece with no length of its own.
+    pub fn by_line(mut self) -> Self {
+        for line in &mut self.lines {
+            let last = line
+                .words
+                .iter()
+                .chain(&line.background)
+                .map(|word| word.end_ms)
+                .max();
+            line.end_ms = line.end_ms.or(last);
+            line.words.clear();
+            if !line.background.is_empty() {
+                let at = line.at_ms.unwrap_or_default();
+                let text = line
+                    .background
+                    .iter()
+                    .map(|word| word.text.as_str())
+                    .collect();
+                line.background = vec![Word {
+                    start_ms: at,
+                    end_ms: at,
+                    text,
+                }];
             }
         }
         self
@@ -216,6 +251,7 @@ impl Lyrics {
         self
     }
 
+    /// Whether any line carries timed words.
     pub fn has_words(&self) -> bool {
         self.synced && self.lines.iter().any(|line| !line.words.is_empty())
     }
@@ -1456,6 +1492,35 @@ mod tests {
         }
         .without_fake_words();
         assert_eq!(lyrics.lines[0].words.len(), 2);
+    }
+
+    #[test]
+    fn word_timed_lyrics_can_be_shown_by_the_line() {
+        let word = |start: u32, text: &str| Word {
+            start_ms: start,
+            end_ms: start + 200,
+            text: text.into(),
+        };
+        let lyrics = Lyrics {
+            lines: vec![Line {
+                at_ms: Some(100),
+                text: "one two".into(),
+                words: vec![word(100, "one "), word(300, "two")],
+                background: vec![word(400, "(oh "), word(600, "oh)")],
+                ..Line::default()
+            }],
+            synced: true,
+            ..Lyrics::default()
+        };
+        assert!(lyrics.timed_by_word());
+        let lyrics = lyrics.by_line();
+        assert!(lyrics.synced && !lyrics.timed_by_word() && !lyrics.has_words());
+        let line = &lyrics.lines[0];
+        assert_eq!((line.at_ms, line.end_ms), (Some(100), Some(800)));
+        assert_eq!(line.text, "one two");
+        assert_eq!(line.background.len(), 1);
+        assert_eq!(line.background[0].text, "(oh oh)");
+        assert!(!lyrics.singing(450), "nothing moves between lines");
     }
 
     #[test]

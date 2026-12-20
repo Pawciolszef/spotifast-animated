@@ -4484,6 +4484,29 @@ msgstr "Não foi possível carregar a letra"
 msgid "Full screen"
 msgstr "Ecrã inteiro"
 
+#. Translators: A choice of lyrics timing: the app picks between line by line and word by word.
+#: src/ui/own_lyrics.rs:48
+msgid "Automatic"
+msgstr "Automático"
+
+#. Translators: A choice of lyrics timing: a whole line lights up at a time.
+#: src/ui/own_lyrics.rs:53
+msgid "Line by line"
+msgstr "Linha a linha"
+
+#. Translators: A choice of lyrics timing: each word lights up as it is sung.
+#: src/ui/own_lyrics.rs:58
+msgid "Word by word"
+msgstr "Palavra a palavra"
+
+#: src/ui/own_lyrics.rs:115 src/ui/settings.rs:1718
+msgid "Lyrics timing"
+msgstr "Sincronização da letra"
+
+#: src/ui/settings.rs:1721
+msgid "For songs that have both. Automatic keeps to your own TTML file if there is one, and otherwise prefers word by word."
+msgstr "Para músicas que têm ambas. Automático usa o teu próprio ficheiro TTML, se existir, e nos outros casos prefere palavra a palavra."
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr ""
 #~ "Caso contrário, será instalada da próxima vez que o Spotifast iniciar."

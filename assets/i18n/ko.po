@@ -4398,6 +4398,29 @@ msgstr "가사를 불러올 수 없습니다"
 msgid "Full screen"
 msgstr "전체 화면"
 
+#. Translators: A choice of lyrics timing: the app picks between line by line and word by word.
+#: src/ui/own_lyrics.rs:48
+msgid "Automatic"
+msgstr "자동"
+
+#. Translators: A choice of lyrics timing: a whole line lights up at a time.
+#: src/ui/own_lyrics.rs:53
+msgid "Line by line"
+msgstr "한 줄씩"
+
+#. Translators: A choice of lyrics timing: each word lights up as it is sung.
+#: src/ui/own_lyrics.rs:58
+msgid "Word by word"
+msgstr "한 단어씩"
+
+#: src/ui/own_lyrics.rs:115 src/ui/settings.rs:1718
+msgid "Lyrics timing"
+msgstr "가사 타이밍"
+
+#: src/ui/settings.rs:1721
+msgid "For songs that have both. Automatic keeps to your own TTML file if there is one, and otherwise prefers word by word."
+msgstr "둘 다 있는 곡에 적용됩니다. 자동은 직접 추가한 TTML 파일이 있으면 그것을 사용하고, 없으면 한 단어씩을 우선합니다."
+
 #~ msgid "Otherwise it installs the next time Spotifast starts."
 #~ msgstr "지금 다시 시작하지 않으면 다음에 Spotifast를 시작할 때 설치됩니다."
 

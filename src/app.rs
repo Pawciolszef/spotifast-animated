@@ -795,6 +795,9 @@ pub struct App {
     own_lyrics_broken: HashSet<String>,
     /// `Loaded(None)` when no lyrics are available.
     pub lyrics: Loadable<Option<crate::lyrics::Lyrics>>,
+    /// Word-timed lyrics a service has for the playing song while `lyrics`,
+    /// from the listener's own file, times the lines only.
+    lyrics_words: Option<crate::lyrics::Lyrics>,
     /// Whether the panel follows the current line. Manual scrolling disables
     /// it until Follow is used or the track changes.
     pub lyrics_following: bool,
@@ -1562,6 +1565,7 @@ impl App {
             lyrics_own: None,
             own_lyrics_broken: HashSet::new(),
             lyrics: Loadable::NotLoaded,
+            lyrics_words: None,
             lyrics_following: true,
             lyrics_line_shown: None,
             show_devices: false,
@@ -3346,12 +3350,28 @@ impl App {
                         && self.lyrics_own.as_deref() == Some(file.as_str())
                     {
                         match lyrics {
-                            Some(found) => self.lyrics = Loadable::Loaded(Some(found.in_order())),
+                            Some(found) => {
+                                let by_word = found.timed_by_word();
+                                self.lyrics = Loadable::Loaded(Some(found.in_order()));
+                                // The services may still time its words.
+                                if !by_word
+                                    && let Some(now) =
+                                        self.now_playing().filter(|now| now.uri == uri)
+                                {
+                                    let request = self.lyrics_request_for(now);
+                                    self.backend.send(Command::LyricsWords(Box::new(request)));
+                                }
+                            }
                             None => {
                                 self.own_lyrics_broken.insert(file);
                                 self.own_lyrics_changed();
                             }
                         }
+                    }
+                }
+                Event::LyricsWords { uri, lyrics } => {
+                    if self.lyrics_uri.as_deref() == Some(uri.as_str()) {
+                        self.lyrics_words = Some(lyrics.in_order());
                     }
                 }
                 Event::Lyrics { uri, result } => {
@@ -4982,6 +5002,7 @@ impl App {
         // With no song named, an answer still on its way is for nobody.
         self.lyrics_uri = None;
         self.lyrics_own = None;
+        self.lyrics_words = None;
         self.lyrics = Loadable::NotLoaded;
         if self.lyrics_wanted() {
             self.request_lyrics();
@@ -5005,6 +5026,7 @@ impl App {
         }
         self.lyrics_uri = Some(now.uri.clone());
         self.lyrics_own = None;
+        self.lyrics_words = None;
         self.lyrics_following = true;
         self.lyrics_line_shown = None;
         if now.is_episode || self.offline {
@@ -5019,8 +5041,14 @@ impl App {
                 .send(Command::ReadOwnLyrics { uri: now.uri, file });
             return;
         }
+        let request = self.lyrics_request_for(now);
+        self.backend.send(Command::Lyrics(Box::new(request)));
+    }
+
+    /// What the services are asked about a song.
+    fn lyrics_request_for(&self, now: NowPlaying) -> LyricsRequest {
         let local_file = self.local_file(&now.uri).map(std::path::Path::to_path_buf);
-        self.backend.send(Command::Lyrics(Box::new(LyricsRequest {
+        LyricsRequest {
             uri: now.uri,
             query: crate::lyrics::Query {
                 artist: now
@@ -5033,7 +5061,41 @@ impl App {
                 duration_ms: now.duration_ms,
             },
             local_file,
-        })));
+        }
+    }
+
+    /// Whether the playing song's lyrics come both word by word and line by
+    /// line, so there is a timing to choose. Word-timed lyrics can always be
+    /// shown by the line.
+    pub fn lyrics_have_both_timings(&self) -> bool {
+        match &self.lyrics {
+            Loadable::Loaded(Some(found)) => {
+                !found.instrumental && (found.timed_by_word() || self.lyrics_words.is_some())
+            }
+            _ => false,
+        }
+    }
+
+    /// The playing song's lyrics `found`, in the timing the listener chose
+    /// as far as the song has it.
+    pub fn lyrics_as_timed(&self, found: &crate::lyrics::Lyrics) -> crate::lyrics::Lyrics {
+        use crate::settings::LyricsTiming;
+        let timing = self.settings.lyrics_timing;
+        let has_it = match timing {
+            LyricsTiming::Auto => true,
+            LyricsTiming::Line => found.synced,
+            LyricsTiming::Word => found.timed_by_word(),
+        };
+        let source = match &self.lyrics_words {
+            Some(words) if !has_it => words,
+            _ => found,
+        };
+        let lyrics = source.clone().without_fake_words();
+        if timing == LyricsTiming::Line {
+            lyrics.by_line()
+        } else {
+            lyrics
+        }
     }
 
     /// Pushes the Winamp window's always-on-top level to the live window.
@@ -14588,6 +14650,12 @@ impl App {
                     self.mark_settings_dirty();
                 }
             }
+            Action::SetLyricsTiming(timing) => {
+                if self.settings.lyrics_timing != timing {
+                    self.settings.lyrics_timing = timing;
+                    self.mark_settings_dirty();
+                }
+            }
             Action::UploadOwnLyrics => {
                 let Some(now) = self.own_lyrics_song() else {
                     return;
@@ -18927,6 +18995,81 @@ mod tests {
         assert!(app.own_lyrics.get(uri).is_none());
         app.handle_backend_events(vec![own(Some(words("mine"))), online("theirs")]);
         assert_eq!(shown(&app).as_deref(), Some("theirs"));
+        app.backend.shutdown();
+    }
+
+    /// The chosen timing picks between the listener's own file, timed by the
+    /// line, and a service's word-timed lyrics for the same song.
+    #[test]
+    fn the_lyrics_timing_picks_what_the_song_has() {
+        use crate::settings::LyricsTiming;
+        let mut app = headless_app();
+        app.backend.set_offline(true);
+        let uri = "spotify:track:timing";
+        app.local.track = Some(crate::player::LocalTrack {
+            uri: uri.into(),
+            title: "A Song".into(),
+            ..Default::default()
+        });
+        app.local.playback = Playback::Playing;
+        let lyrics = |words: &[&str]| crate::lyrics::Lyrics {
+            lines: vec![crate::lyrics::Line {
+                at_ms: Some(0),
+                text: words.concat(),
+                words: words
+                    .iter()
+                    .zip(0u32..)
+                    .map(|(word, at)| crate::lyrics::Word {
+                        start_ms: at * 100,
+                        end_ms: at * 100 + 100,
+                        text: word.to_string(),
+                    })
+                    .collect(),
+                ..Default::default()
+            }],
+            synced: true,
+            ..Default::default()
+        };
+        // The text shown, and whether it goes word by word.
+        let shown = |app: &mut App, timing: LyricsTiming| -> (String, bool) {
+            app.apply(Action::SetLyricsTiming(timing), &egui::Context::default());
+            let Loadable::Loaded(Some(found)) = &app.lyrics else {
+                panic!("the lyrics came");
+            };
+            let lyrics = app.lyrics_as_timed(found);
+            (lyrics.lines[0].text.clone(), lyrics.has_words())
+        };
+        let line = |text: &str| (text.to_string(), false);
+        let word = |text: &str| (text.to_string(), true);
+        app.request_lyrics();
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: uri.into(),
+            result: Ok(Some(lyrics(&["my line"]))),
+        }]);
+        assert!(!app.lyrics_have_both_timings(), "lines are all there is");
+        assert_eq!(shown(&mut app, LyricsTiming::Word), line("my line"));
+
+        app.handle_backend_events(vec![Event::LyricsWords {
+            uri: "spotify:track:another".into(),
+            lyrics: lyrics(&["not ", "this"]),
+        }]);
+        assert!(!app.lyrics_have_both_timings(), "that was another song");
+        app.handle_backend_events(vec![Event::LyricsWords {
+            uri: uri.into(),
+            lyrics: lyrics(&["their ", "line"]),
+        }]);
+        assert!(app.lyrics_have_both_timings());
+        assert_eq!(shown(&mut app, LyricsTiming::Auto), line("my line"));
+        assert_eq!(shown(&mut app, LyricsTiming::Line), line("my line"));
+        assert_eq!(shown(&mut app, LyricsTiming::Word), word("their line"));
+
+        app.handle_backend_events(vec![Event::Lyrics {
+            uri: uri.into(),
+            result: Ok(Some(lyrics(&["by ", "word"]))),
+        }]);
+        assert_eq!(shown(&mut app, LyricsTiming::Auto), word("by word"));
+        assert_eq!(shown(&mut app, LyricsTiming::Line), line("by word"));
+        assert_eq!(shown(&mut app, LyricsTiming::Word), word("by word"));
         app.backend.shutdown();
     }
 

@@ -114,6 +114,21 @@ pub enum LyricsStyle {
     Apple,
 }
 
+/// Which timing of the lyrics to show for a song that has both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LyricsTiming {
+    /// What the best source has: the listener's own file as it is, and
+    /// otherwise words timed one by one where there are any.
+    #[default]
+    Auto,
+    /// Each line lights up as a whole, even when its words are timed.
+    Line,
+    /// Words timed one by one from any source, even when the listener's own
+    /// file times the lines only.
+    Word,
+}
+
 /// Mini-player visualizer mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -335,6 +350,8 @@ pub struct Settings {
     pub accent_from_art: bool,
     /// How the lyrics look and move as the song is sung.
     pub lyrics_style: LyricsStyle,
+    /// Which timing of the lyrics to show for a song that has both.
+    pub lyrics_timing: LyricsTiming,
     /// A spectrum or waveform of the playing song behind the player bar.
     pub player_bar_vis: PlayerBarVis,
     /// Allow clicks on the player bar background to cycle visualizer modes.
@@ -546,6 +563,7 @@ impl Default for Settings {
             home: HomeSettings::default(),
             accent_from_art: true,
             lyrics_style: LyricsStyle::default(),
+            lyrics_timing: LyricsTiming::default(),
             player_bar_vis: PlayerBarVis::Off,
             player_bar_vis_click: true,
             visualizer_fps: crate::milkdrop::DEFAULT_FPS,
@@ -1578,6 +1596,27 @@ mod tests {
         assert!(text.contains(r#""lyrics_style":"apple""#), "{text}");
         let restored: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(restored.lyrics_style, LyricsStyle::Apple);
+    }
+
+    #[test]
+    fn the_lyrics_timing_is_automatic_until_another_is_chosen() {
+        use super::LyricsTiming;
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.lyrics_timing, LyricsTiming::Auto);
+        for (timing, saved) in [
+            (LyricsTiming::Auto, r#""lyrics_timing":"auto""#),
+            (LyricsTiming::Line, r#""lyrics_timing":"line""#),
+            (LyricsTiming::Word, r#""lyrics_timing":"word""#),
+        ] {
+            let settings = Settings {
+                lyrics_timing: timing,
+                ..Settings::default()
+            };
+            let text = serde_json::to_string(&settings).unwrap();
+            assert!(text.contains(saved), "{text}");
+            let restored: Settings = serde_json::from_str(&text).unwrap();
+            assert_eq!(restored.lyrics_timing, timing);
+        }
     }
 
     #[test]

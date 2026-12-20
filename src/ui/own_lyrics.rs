@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::i18n::{Locale, gettext};
 use crate::lyrics::own::Entry;
 use crate::model::{Action, Dialog};
-use crate::settings::LyricsStyle;
+use crate::settings::{LyricsStyle, LyricsTiming};
 use crate::theme::{self, Icon, Palette};
 
 use super::widgets;
@@ -35,6 +35,27 @@ pub(super) fn styles(locale: Locale) -> [(LyricsStyle, Cow<'static, str>); 2] {
             LyricsStyle::Apple,
             // Translators: A style of the lyrics' animation, the way Apple Music shows them. "Apple Music" is a name.
             gettext(locale, "Apple Music style"),
+        ),
+    ]
+}
+
+/// The timings of the lyrics with their names, in the order they are offered.
+pub(super) fn timings(locale: Locale) -> [(LyricsTiming, Cow<'static, str>); 3] {
+    [
+        (
+            LyricsTiming::Auto,
+            // Translators: A choice of lyrics timing: the app picks between line by line and word by word.
+            gettext(locale, "Automatic"),
+        ),
+        (
+            LyricsTiming::Line,
+            // Translators: A choice of lyrics timing: a whole line lights up at a time.
+            gettext(locale, "Line by line"),
+        ),
+        (
+            LyricsTiming::Word,
+            // Translators: A choice of lyrics timing: each word lights up as it is sung.
+            gettext(locale, "Word by word"),
         ),
     ]
 }
@@ -71,6 +92,7 @@ pub(super) fn button(app: &mut App, ui: &mut egui::Ui, size: f32, color: Color32
         &gettext(locale, "Lyrics settings"),
     );
     let palette = app.palette;
+    let both_timings = app.lyrics_have_both_timings();
     let song = app.own_lyrics_song();
     let replaces = song
         .as_ref()
@@ -87,6 +109,18 @@ pub(super) fn button(app: &mut App, ui: &mut egui::Ui, size: f32, color: Color32
                     .keep_open();
                 if ui.add(item).clicked() {
                     app.actions.push(Action::SetLyricsStyle(style));
+                }
+            }
+            widgets::menu_separator(ui, &palette);
+            ui.label(gettext(locale, "Lyrics timing"));
+            // A song with only one of them leaves nothing to choose.
+            for (timing, label) in timings(locale) {
+                let item = fastframe_ui::MenuItem::new(label)
+                    .checked(app.settings.lyrics_timing == timing)
+                    .disabled(!both_timings)
+                    .keep_open();
+                if ui.add(item).clicked() {
+                    app.actions.push(Action::SetLyricsTiming(timing));
                 }
             }
             widgets::menu_separator(ui, &palette);

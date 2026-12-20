@@ -419,9 +419,7 @@ pub(super) fn lyrics_card(app: &mut App, ui: &mut egui::Ui) {
         return;
     };
     let lyrics = match &app.lyrics {
-        Loadable::Loaded(Some(lyrics)) if !lyrics.instrumental => {
-            lyrics.clone().without_fake_words()
-        }
+        Loadable::Loaded(Some(lyrics)) if !lyrics.instrumental => app.lyrics_as_timed(lyrics),
         Loadable::Loaded(Some(_)) => {
             return quiet_message(ui, gettext(app.locale, "Instrumental").into());
         }
@@ -544,7 +542,7 @@ fn contents(app: &mut App, ui: &mut egui::Ui) {
             );
             return;
         }
-        Loadable::Loaded(Some(lyrics)) => lyrics.clone().without_fake_words(),
+        Loadable::Loaded(Some(lyrics)) => app.lyrics_as_timed(lyrics),
     };
     now.position_ms = lyrics_clock(ui, &now);
 
@@ -1109,7 +1107,7 @@ fn fullscreen_contents(app: &mut App, ui: &mut egui::Ui) {
             );
             return;
         }
-        Loadable::Loaded(Some(lyrics)) => lyrics.clone().without_fake_words(),
+        Loadable::Loaded(Some(lyrics)) => app.lyrics_as_timed(lyrics),
     };
     now.position_ms = lyrics_clock(ui, &now);
 
